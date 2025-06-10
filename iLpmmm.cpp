@@ -91,6 +91,114 @@ void mult2Cols(const Matrix<T>& c, const Matrix<T>& a, const Matrix<T>& b){
     }
 }
 
+// Generic ILP version used to implement ILP=4, 8, and 16
+template <typename T, int ILP>
+void multILP(const Matrix<T>& c, const Matrix<T>& a, const Matrix<T>& b){
+    static_assert(ILP > 0, "ILP must be positive");
+    if (a.cols != b.rows) {
+        println("Error, dimension don't match");
+        return;
+    }
+    for (int i = 0; i < a.rows; i++) {
+        for (int j = 0; j < b.cols; j += ILP) {
+            T ctemp[ILP] = {0};
+            for (int k = 0; k < a.cols; k++) {
+                for (int r = 0; r < ILP; r++) {
+                    ctemp[r] += a(i,k) * b(k, j + r);
+                }
+            }
+            for (int r = 0; r < ILP; r++) {
+                c(i, j + r) = ctemp[r];
+            }
+        }
+    }
+}
+
+// Convenience wrappers for specific ILP levels
+template <typename T>
+inline void mult4Cols(const Matrix<T>& c, const Matrix<T>& a, const Matrix<T>& b){
+    multILP<T,4>(c,a,b);
+}
+
+template <typename T>
+inline void mult8Cols(const Matrix<T>& c, const Matrix<T>& a, const Matrix<T>& b){
+    multILP<T,8>(c,a,b);
+}
+
+template <typename T>
+inline void mult16Cols(const Matrix<T>& c, const Matrix<T>& a, const Matrix<T>& b){
+    multILP<T,16>(c,a,b);
+}
+
+// 512-bit vectorized version without ILP
+inline void mult512(Matrix<float> const& c,
+                    Matrix<float> const& a,
+                    Matrix<float> const& b) {
+    if (a.cols != b.rows) {
+        println("Error, dimension don't match");
+        return;
+    }
+    for (int i = 0; i < a.rows; ++i) {
+        for (int j = 0; j < b.cols; j += 16) {
+            __m512 cvec = _mm512_setzero_ps();
+            const float* ap = &a(i,0);
+            const float* const aend = ap + a.cols;
+            const float* bp = &b(0,j);
+            while (ap < aend) {
+                __m512 avec = _mm512_broadcastss_ps(_mm_load_ss(ap));
+                __m512 bvec  = _mm512_load_ps(bp);
+                cvec = _mm512_fmadd_ps(avec, bvec, cvec);
+                ++ap;
+                bp += b.cols;
+            }
+            _mm512_store_ps(&c(i,j), cvec);
+        }
+    }
+}
+
+// 512-bit vectorized version with ILP=4
+inline void mult512_ILP4(Matrix<float> const& c,
+                         Matrix<float> const& a,
+                         Matrix<float> const& b) {
+    if (a.cols != b.rows) {
+        println("Error, dimension don't match");
+        return;
+    }
+    for (int i = 0; i < a.rows; ++i) {
+        for (int j = 0; j < b.cols; j += 64) {
+            __m512 c0 = _mm512_setzero_ps();
+            __m512 c1 = _mm512_setzero_ps();
+            __m512 c2 = _mm512_setzero_ps();
+            __m512 c3 = _mm512_setzero_ps();
+
+            const float* ap = &a(i,0);
+            const float* const aend = ap + a.cols;
+            const float* b0 = &b(0, j + 0);
+            const float* b1 = &b(0, j + 16);
+            const float* b2 = &b(0, j + 32);
+            const float* b3 = &b(0, j + 48);
+
+            while (ap < aend) {
+                __m512 avec = _mm512_broadcastss_ps(_mm_load_ss(ap));
+                c0 = _mm512_fmadd_ps(avec, _mm512_load_ps(b0), c0);
+                c1 = _mm512_fmadd_ps(avec, _mm512_load_ps(b1), c1);
+                c2 = _mm512_fmadd_ps(avec, _mm512_load_ps(b2), c2);
+                c3 = _mm512_fmadd_ps(avec, _mm512_load_ps(b3), c3);
+                ++ap;
+                b0 += b.cols;
+                b1 += b.cols;
+                b2 += b.cols;
+                b3 += b.cols;
+            }
+
+            _mm512_store_ps(&c(i, j +  0), c0);
+            _mm512_store_ps(&c(i, j + 16), c1);
+            _mm512_store_ps(&c(i, j + 32), c2);
+            _mm512_store_ps(&c(i, j + 48), c3);
+        }
+    }
+}
+
 int main() {
     const int M = 2048;
     Matrix<float> A(M, M);
@@ -102,7 +210,14 @@ int main() {
         C(i/M, i%M) = 0.0;
     }
     auto t1 = std::chrono::high_resolution_clock::now();
-    mult(C, A, B);  // call mult2Cols here instead to test ILP=2
+    // Try different multiply routines here to compare timings
+    //mult(C, A, B);          // baseline
+    //mult2Cols(C, A, B);    // ILP=2 version
+    //mult4Cols(C, A, B);    // ILP=4 version
+    //mult8Cols(C, A, B);    // ILP=8 version
+    //mult16Cols(C, A, B);   // ILP=16 version
+    //mult512(C, A, B);      // 512-bit intrinsics version
+    mult512_ILP4(C, A, B);   // 512-bit intrinsics with ILP=4
     auto t2 = std::chrono::high_resolution_clock::now();
     std::chrono::duration<float, std::milli> fp_ms = t2 - t1;
     println("Wall time: {:.3f} s", (fp_ms.count()/1000.0));
