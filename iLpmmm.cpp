@@ -1,5 +1,7 @@
 #include <fmt/format.h>
 #include <fmt/core.h>
+#include <vector>
+#include <cstdlib>
 #include <chrono>
 #include "immintrin.h"
 #include <string>
@@ -207,37 +209,61 @@ inline void mult512_ILP4(Matrix<float> const& c,
     }
 }
 
-int main() {
-    const int M = 2048;
+int main(int argc, char** argv) {
+    int M = 2048;
+    if (argc > 1) {
+        M = std::atoi(argv[1]);
+        if (M <= 0) M = 2048;
+    }
     Matrix<float> A(M, M);
     Matrix<float> B(M, M);
     Matrix<float> C(M, M);
     for (int i = 0; i < M * M; i++) {
-        A(i/M, i%M) = 1.0;
-        B(i/M, i%M) = 1.0;
-        C(i/M, i%M) = 0.0;
+        A(i/M, i%M) = 1.0f;
+        B(i/M, i%M) = 1.0f;
+        C(i/M, i%M) = 0.0f;
     }
-    auto t1 = std::chrono::high_resolution_clock::now();
-    // Try different multiply routines here to compare timings
-    //mult(C, A, B);          // baseline
-    //mult2Cols(C, A, B);    // ILP=2 version
-    //mult4Cols(C, A, B);    // ILP=4 version
-    //mult8Cols(C, A, B);    // ILP=8 version
-    //mult16Cols(C, A, B);   // ILP=16 version
-    //mult512(C, A, B);      // 512-bit intrinsics version
-    mult512_ILP4(C, A, B);   // 512-bit intrinsics with ILP=4
-    auto t2 = std::chrono::high_resolution_clock::now();
-    std::chrono::duration<float, std::milli> fp_ms = t2 - t1;
-    println("Wall time: {:.3f} s", (fp_ms.count()/1000.0));
-    for (int i = 0; i < M; i++) {
-        for (int j = 0; j < M; j++) {
-            if (C(i,j) != (float)M) {
-                println("Error at [{}, {}], ", i, j);
-                exit(1);
+
+    struct Result {
+        std::string name;
+        std::string flags;
+        double seconds;
+    };
+    std::vector<Result> results;
+    const char* flagStr = "-O3 -mavx512f";
+
+    auto run = [&](const char* name, auto func) {
+        for (int i = 0; i < M * M; ++i) {
+            C(i/M, i%M) = 0.0f;
+        }
+        auto t1 = std::chrono::high_resolution_clock::now();
+        func(C, A, B);
+        auto t2 = std::chrono::high_resolution_clock::now();
+        double secs = std::chrono::duration<double>(t2 - t1).count();
+        for (int i = 0; i < M; ++i) {
+            for (int j = 0; j < M; ++j) {
+                if (C(i,j) != static_cast<float>(M)) {
+                    println("Error at [{}, {}]", i, j);
+                    std::exit(1);
+                }
             }
         }
+        results.push_back({name, flagStr, secs});
+    };
+
+    run("Baseline (scalar)",       mult<float>);
+    run("ILP=2",                   mult2Cols<float>);
+    run("ILP=4",                   mult4Cols<float>);
+    run("ILP=8",                   mult8Cols<float>);
+    run("ILP=16",                  mult16Cols<float>);
+    run("AVX-512",                 mult512);
+    run("AVX-512 ILP=4",           mult512_ILP4);
+
+    double base = results.front().seconds;
+    println("\nTable of Results");
+    println("{:<20} {:<15} {:>10} {:>8}", "Implementation", "Flags", "Time (s)", "Speedup");
+    for (auto const& r : results) {
+        println("{:<20} {:<15} {:>10.3f} {:>7.1f}x", r.name, r.flags, r.seconds, base/r.seconds);
     }
-    println("If you got here, the program didn't crash");
-    println("The value at 3, 12 is: {:.3f}\n", A(3,12));
-    return C(0,0);
+    return 0;
 }
