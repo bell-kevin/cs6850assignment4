@@ -1,10 +1,21 @@
-#include <print>
+#include <fmt/format.h>
+#include <fmt/core.h>
 #include <chrono>
 #include "immintrin.h"
 #include <string>
 
-using std::print;
-using std::println;
+template <typename... Args>
+void print(fmt::format_string<Args...> fmt_str, Args&&... args) {
+    fmt::print(fmt_str, std::forward<Args>(args)...);
+}
+
+inline void println() { fmt::print("\n"); }
+
+template <typename... Args>
+void println(fmt::format_string<Args...> fmt_str, Args&&... args) {
+    fmt::print(fmt_str, std::forward<Args>(args)...);
+    fmt::print("\n");
+}
 
 void printVectorFloat(__m512 v, std::string name)
 {
@@ -26,9 +37,6 @@ void printVectorFloat(__m512 v, std::string name)
     _aligned_free(temp);
 #endif
 }
-
-using std::print;
-using std::println;
 
 template <typename T>
 class Matrix {
